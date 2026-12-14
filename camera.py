@@ -74,6 +74,12 @@ class Camera(Device):
         await self._start_stream()
         self.stop_stream()
 
+        # The camera may already have been set idle while unavailable (MQTT
+        # STOP, Arlo state change). stop_stream() just killed that idle stream
+        # and its video used the default resolution: rebuild it, and reset the
+        # state so set_state('idle') starts the idle stream again.
+        self.idle_video = None
+        self._state = None
         await self.set_state('idle')
         asyncio.create_task(self._start_proxy_stream())
         await super().run()
@@ -357,6 +363,12 @@ class Camera(Device):
         """
         output_path = f"{self.name}-idle.mp4"
 
+        # The idle stream can be requested (MQTT STOP, Arlo state change)
+        # before run() has found the resolution, e.g. while the camera is
+        # unavailable. Use the default then, without storing it, so the real
+        # resolution is still probed once the camera is available.
+        width, height = self.resolution or self._default_resolution
+
         convert = await asyncio.create_subprocess_exec(
             *['ffmpeg',
               '-loop', '1', '-i', image_path,
@@ -365,7 +377,7 @@ class Camera(Device):
               '-c:a', 'libmp3lame', '-ar', '44100', '-b:a', '8k',
               '-t', '5',
               '-pix_fmt', 'yuv420p', '-r', '24', '-g', '24', '-vf',
-              f"scale={self.resolution[0]}:{self.resolution[1]}",
+              f"scale={width}:{height}",
               '-f', 'mpegts', '-y', output_path],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
